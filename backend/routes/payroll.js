@@ -1,26 +1,29 @@
 const express = require('express');
 const router = express.Router();
 const dbService = require('../services/supabase-db');
+const { salaryOn } = require('../services/salary');
 
 router.get('/', async (req, res) => {
     const { month } = req.query; // YYYY-MM
     if (!month) return res.status(400).json({ error: 'Month required' });
 
     try {
-        const [employees, attendance, advances, debitNotes, payments, settingsData] = await Promise.all([
+        const [rawEmployees, attendance, advances, debitNotes, payments, settingsData, revisions] = await Promise.all([
             dbService.getAllEmployees(),
             dbService.getAllAttendance(),
             dbService.getAllAdvances(),
             dbService.getAllDebitNotes(),
             dbService.getAllPayments(),
-            dbService.getSettings()
+            dbService.getSettings(),
+            dbService.getAllSalaryRevisions()
         ]);
+        const employees = rawEmployees.map(e => ({ ...e, salaryRevisions: revisions.filter(r => String(r.employeeId) === String(e.id)) }));
         const stdHours = parseFloat(settingsData.standardHours || 8.5);
         const slabBase = parseFloat(settingsData.slabHours || 6);
 
         const payroll = employees.map(emp => {
             const isSupervisor = emp.employee_type === 'fixed_salary';
-            const fixedMonthlySalary = parseFloat(emp.salary) || 0;
+            const fixedMonthlySalary = salaryOn(emp, `${month}-01`); // supervisors: salary in force on the 1st of the month
 
             const empAtt = attendance.filter(a =>
                 String(a.employeeId) === String(emp.id) && a.date.startsWith(month)
@@ -61,7 +64,7 @@ router.get('/', async (req, res) => {
                     const workedHours = parseFloat(att.workedHours || att.totalHours || att.worked_hours || att.hours || 0);
                     if (isNaN(workedHours)) return;
 
-                    const salary = parseFloat(emp.salary);
+                    const salary = salaryOn(emp, att.date);
                     const normalRate = salary / stdHours;
 
                     if (att.sundayMode) {
@@ -119,9 +122,7 @@ router.get('/', async (req, res) => {
                         pastPayMonths.add(deduct);
                     });
 
-                const pastMonthsCount = pastPayMonths.size;
-                const monthlyTotal = fixedMonthlySalary + (parseFloat(emp.monthly_fare) || 0);
-                const pastEarningsSupervisor = monthlyTotal * pastMonthsCount;
+                const pastEarningsSupervisor = [...pastPayMonths].reduce((sum, m) => sum + salaryOn(emp, `${m}-01`) + (parseFloat(emp.monthly_fare) || 0), 0);
 
                 const pastAdvSupervisor = advances
                     .filter(a => {
@@ -152,7 +153,7 @@ router.get('/', async (req, res) => {
                     const workedHours = parseFloat(att.workedHours || att.totalHours || att.worked_hours || att.hours || 0);
                     if (isNaN(workedHours)) return;
 
-                    const salary = parseFloat(emp.salary);
+                    const salary = salaryOn(emp, att.date);
                     const normalRate = salary / stdHours;
 
                     if (att.sundayMode) {

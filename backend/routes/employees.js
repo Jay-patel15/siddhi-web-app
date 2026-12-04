@@ -4,8 +4,35 @@ const dbService = require('../services/supabase-db');
 
 router.get('/', async (req, res) => {
     try {
-        const employees = await dbService.getAllEmployees();
-        res.json(employees);
+        const [employees, revisions] = await Promise.all([dbService.getAllEmployees(), dbService.getAllSalaryRevisions()]);
+        res.json(employees.map(e => ({ ...e, salaryRevisions: revisions.filter(r => String(r.employeeId) === String(e.id)) })));
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+// Adds an increment to the salary from effectiveFrom onward. Earlier months keep the old salary.
+router.post('/:id/salary-increase', async (req, res) => {
+    const amount = parseFloat(req.body.amount);
+    const effectiveFrom = req.body.effectiveFrom; // YYYY-MM-DD
+    if (!(amount > 0)) return res.status(400).json({ error: 'Increase amount must be greater than 0' });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom || '')) return res.status(400).json({ error: 'Effective date is required' });
+    try {
+        const emp = await dbService.getEmployeeById(req.params.id);
+        const revisions = await dbService.getAllSalaryRevisions();
+        if (revisions.some(r => String(r.employeeId) === String(emp.id) && r.effectiveFrom === effectiveFrom)) {
+            return res.status(400).json({ error: 'A salary change already exists on this date' });
+        }
+        const oldSalary = parseFloat(emp.salary) || 0;
+        const newSalary = oldSalary + amount;
+        const revision = await dbService.createSalaryRevision({ id: Date.now().toString(), employeeId: emp.id, effectiveFrom, oldSalary, newSalary, increaseAmount: amount });
+        try {
+            await dbService.updateEmployee(emp.id, { salary: newSalary });
+        } catch (err) {
+            await dbService.deleteSalaryRevision(revision.id); // keep history and salary in sync
+            throw err;
+        }
+        res.json({ success: true, oldSalary, newSalary, effectiveFrom });
     } catch (e) {
         res.status(500).json({ error: e.message });
     }

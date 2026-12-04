@@ -1453,7 +1453,7 @@
 
             // ======= FIXED SALARY SUPERVISOR PATH =======
             if (currentEmployee.employee_type === 'fixed_salary') {
-                const monthlySalary = parseFloat(currentEmployee.salary) || 0;
+                const monthlySalary = salaryOn(currentEmployee, `${month}-01`);
                 const monthlyFare = parseFloat(currentEmployee.monthly_fare) || 0;
                 const monthlyTotal = monthlySalary + monthlyFare;
                 const totalAdvancesFixed = myAdvances
@@ -1489,7 +1489,7 @@
                     ...pastAdvFixed.map(a => a.deductionMonth || (a.date ? a.date.substring(0, 7) : '')),
                     ...pastDebFixed.map(d => d.deductionMonth || (d.date ? d.date.substring(0, 7) : ''))
                 ]);
-                const pastBalance = Math.round((monthlyTotal * pastMonthsSet.size) - pastDeductionsFixed - pastDebDeductionsFixed - pastPaidFixed);
+                const pastBalance = Math.round([...pastMonthsSet].reduce((sum, m) => sum + salaryOn(currentEmployee, `${m}-01`) + monthlyFare, 0) - pastDeductionsFixed - pastDebDeductionsFixed - pastPaidFixed);
 
                 const netDue = Math.round(monthlyTotal - totalAdvancesFixed - totalDebitNotesFixed - totalPaymentsFixed + pastBalance);
 
@@ -1580,7 +1580,7 @@
 
             myAttendance.forEach(att => {
                 const wh = parseFloat(att.workedHours || att.totalHours || att.worked_hours || att.hours || 0);
-                const salary = parseFloat(currentEmployee.salary);
+                const salary = salaryOn(currentEmployee, att.date);
                 const normalRate = salary / stdHours;
                 let dayPay = 0;
 
@@ -1631,7 +1631,7 @@
 
             pastAtt.forEach(att => {
                 const wh = parseFloat(att.workedHours || att.totalHours || att.worked_hours || att.hours || 0);
-                const salary = parseFloat(currentEmployee.salary);
+                const salary = salaryOn(currentEmployee, att.date);
                 const normalRate = salary / stdHours;
                 let dayPay = 0;
                 if (att.sundayMode) {
@@ -1738,10 +1738,16 @@
         }
 
 
+        // Salary in force on a day (YYYY-MM-DD). Mirrors backend/services/salary.js
+        function salaryOn(emp, date) {
+            const later = (emp.salaryRevisions || []).filter(r => r.effectiveFrom > date).sort((a, b) => (a.effectiveFrom > b.effectiveFrom ? 1 : -1));
+            return later.length ? (parseFloat(later[0].oldSalary) || 0) : (parseFloat(emp.salary) || 0);
+        }
+
         function calculateDayEarning(att) {
             const stdHours = (allData.settings && allData.settings.standardHours) ? parseFloat(allData.settings.standardHours) : 8.5;
             const slabHours = (allData.settings && allData.settings.slabHours) ? parseFloat(allData.settings.slabHours) : 6;
-            const salary = parseFloat(currentEmployee.dailySalary || currentEmployee.salary || 0);
+            const salary = salaryOn(currentEmployee, att.date) || 0;
 
             if (!salary) return 0;
 
@@ -2105,11 +2111,10 @@
                 let pastEarnings = 0;
                 const stdHours = (allData.settings && allData.settings.standardHours) ? parseFloat(allData.settings.standardHours) : 8.5;
                 const slabHours = (allData.settings && allData.settings.slabHours) ? parseFloat(allData.settings.slabHours) : 6;
-                const salary = parseFloat(emp.dailySalary || emp.salary || 0);
-                const normalHourlyRate = salary / stdHours;
-                const slabHourlyRate = salary / slabHours;
-
                 pastAtt.forEach(at => {
+                    const salary = salaryOn(emp, at.date);
+                    const normalHourlyRate = salary / stdHours;
+                    const slabHourlyRate = salary / slabHours;
                     const wh = parseFloat(at.workedHours);
                     let dayPay = 0;
                     if (at.sundayMode) {

@@ -99,6 +99,29 @@ const getAllEmployees = async () => {
     });
 };
 
+const getAllSalaryRevisions = async () => {
+    return getCached('salary_revisions_all', async () => {
+        return fetchAllFromTable('salary_revisions');
+    });
+};
+
+const createSalaryRevision = async (revision) => {
+    return retry(async () => {
+        const { data, error } = await supabase.from('salary_revisions').insert([revision]).select().single();
+        if (error) throw new Error(error.message);
+        invalidateCache('salary_revisions');
+        return data;
+    }, 2, 800);
+};
+
+const deleteSalaryRevision = async (id) => {
+    return retry(async () => {
+        const { error } = await supabase.from('salary_revisions').delete().eq('id', id);
+        if (error) throw new Error(error.message);
+        invalidateCache('salary_revisions');
+    });
+};
+
 const getEmployeeById = async (id) => {
     return retry(async () => {
         const { data, error } = await supabase.from('employees').select('*').eq('id', id).single();
@@ -132,6 +155,7 @@ const deleteEmployee = async (id) => {
         await supabase.from('debit_notes').delete().eq('employeeId', id);
         await supabase.from('payments').delete().eq('employeeId', id);
         await supabase.from('uploads').delete().eq('employeeId', id);
+        await supabase.from('salary_revisions').delete().eq('employeeId', id);
 
         const { error } = await supabase.from('employees').delete().eq('id', id);
         if (error) throw new Error(error.message);
@@ -693,6 +717,9 @@ module.exports = {
     supabase,
     getAllEmployees,
     getEmployeeById,
+    getAllSalaryRevisions,
+    createSalaryRevision,
+    deleteSalaryRevision,
     createEmployee,
     updateEmployee,
     deleteEmployee,

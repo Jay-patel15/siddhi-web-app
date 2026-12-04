@@ -1230,7 +1230,7 @@ async function loadDashboard() {
 
         if (emp.employee_type === 'fixed_salary') {
             // Fixed salary employees earn their monthly salary + fare regardless of attendance
-            const fixedEarned = (parseFloat(emp.salary) || 0) + (parseFloat(emp.monthly_fare) || 0);
+            const fixedEarned = salaryOn(emp, `${currentMonth}-01`) + (parseFloat(emp.monthly_fare) || 0);
             totalPayroll += Math.round(fixedEarned);
             return;
         }
@@ -1242,7 +1242,7 @@ async function loadDashboard() {
             const wh = parseFloat(att.workedHours || att.totalHours || att.worked_hours || att.hours || 0);
             if (isNaN(wh)) return;
 
-            const sal = parseFloat(emp.salary);
+            const sal = salaryOn(emp, att.date);
             const hourly = sal / globalSettings.standardHours;
             if (att.sundayMode) {
                 empEarned += sal;
@@ -1306,9 +1306,7 @@ async function loadDashboard() {
                 const deduct = d.deductionMonth || (d.date ? d.date.substring(0, 7) : '');
                 pastPayMonths.add(deduct);
             });
-            const pastMonthsCount = pastPayMonths.size;
-            const monthlyTotal = (parseFloat(emp.salary) || 0) + (parseFloat(emp.monthly_fare) || 0);
-            const pastEarningsSupervisor = monthlyTotal * pastMonthsCount;
+            const pastEarningsSupervisor = [...pastPayMonths].reduce((sum, m) => sum + salaryOn(emp, `${m}-01`) + (parseFloat(emp.monthly_fare) || 0), 0);
 
             totalPreviousBalance += Math.round(pastEarningsSupervisor - pastDeductions - pastDebDeductions - pastPaymentsTotal);
             return;
@@ -1318,7 +1316,7 @@ async function loadDashboard() {
         empPastAtt.forEach(att => {
             const wh = parseFloat(att.workedHours || att.totalHours || att.worked_hours || att.hours || 0);
             if (isNaN(wh)) return;
-            const sal = parseFloat(emp.salary);
+            const sal = salaryOn(emp, att.date);
             const normalRate = sal / globalSettings.standardHours;
             if (att.sundayMode) {
                 pastEarnings += sal;
@@ -1620,17 +1618,19 @@ async function downloadPayslipPDF() {
         let totalOTHours = 0;
         let totalFare = 0;
 
-        const normalHourlyRate = emp.salary / globalSettings.standardHours;
-        const slabHourlyRate = emp.salary / globalSettings.slabHours;
+        const monthHourlyRate = salaryOn(emp, `${month}-01`) / globalSettings.standardHours;
 
         att.forEach(a => {
+            const daySal = salaryOn(emp, a.date);
+            const normalHourlyRate = daySal / globalSettings.standardHours;
+            const slabHourlyRate = daySal / globalSettings.slabHours;
             const wh = parseFloat(a.workedHours || a.totalHours || a.worked_hours || a.hours || 0);
             totalHours += wh;
             totalFare += parseFloat(a.fare || 0);
 
             if (a.sundayMode) {
                 // Sunday mode: full daily salary regardless of hours
-                basicPay += emp.salary;
+                basicPay += daySal;
                 totalNormalHours += wh;
             } else if (a.slabMode && wh > globalSettings.standardHours) {
                 // Split: Normal Hours get Normal Rate, Extra Hours get Slab Rate
@@ -1732,10 +1732,10 @@ async function downloadPayslipPDF() {
 
         // Row 3
         doc.setFont("helvetica", "bold"); doc.text("Daily Salary:", leftX, currentY);
-        doc.setFont("helvetica", "normal"); doc.text(`Rs. ${emp.salary}`, leftX + 35, currentY);
+        doc.setFont("helvetica", "normal"); doc.text(`Rs. ${salaryOn(emp, `${month}-01`)}`, leftX + 35, currentY);
 
         doc.setFont("helvetica", "bold"); doc.text("Hourly Rate:", rightX, currentY);
-        doc.setFont("helvetica", "normal"); doc.text(`Rs. ${normalHourlyRate.toFixed(2)}`, rightX + 25, currentY);
+        doc.setFont("helvetica", "normal"); doc.text(`Rs. ${monthHourlyRate.toFixed(2)}`, rightX + 25, currentY);
 
         currentY += 6;
 
@@ -2074,11 +2074,11 @@ async function updateModalData() {
     if (isSupervisorUpdate) {
         // Supervisor: fixed monthly salary, no attendance tracking
         totalFare = parseFloat(emp.monthly_fare) || 0;
-        earned = parseFloat(emp.salary) + totalFare;
-        totalBasePay = parseFloat(emp.salary);
+        earned = salaryOn(emp, `${month}-01`) + totalFare;
+        totalBasePay = salaryOn(emp, `${month}-01`);
         // Show a placeholder row in attendance table
         const fareNote = totalFare > 0 ? ` + Fare: ₹${totalFare}` : '';
-        attBody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#4f46e5;padding:1rem;font-weight:600;">&#128084; Fixed Salary Supervisor — Monthly Salary: ₹${emp.salary}${fareNote}</td></tr>`;
+        attBody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#4f46e5;padding:1rem;font-weight:600;">&#128084; Fixed Salary Supervisor — Monthly Salary: ₹${salaryOn(emp, `${month}-01`)}${fareNote}</td></tr>`;
 
         // Hide attendance-specific stat cards for supervisor
         const presentCard = document.getElementById('modal-present');
@@ -2103,7 +2103,7 @@ async function updateModalData() {
         // Sort Attendance by Date
         att.sort((a, b) => new Date(a.date) - new Date(b.date)).forEach(a => {
             const wh = parseFloat(a.workedHours || a.totalHours || a.worked_hours || a.hours || 0);
-            const sal = parseFloat(emp.salary);
+            const sal = salaryOn(emp, a.date);
             const normalRate = sal / globalSettings.standardHours;
             let dayPay = 0;
             let otLabel = '';
@@ -2285,6 +2285,12 @@ async function updateModalData() {
     }
 }
 
+// Salary in force on a day (YYYY-MM-DD). Mirrors backend/services/salary.js
+function salaryOn(emp, date) {
+    const later = (emp.salaryRevisions || []).filter(r => r.effectiveFrom > date).sort((a, b) => (a.effectiveFrom > b.effectiveFrom ? 1 : -1));
+    return later.length ? (parseFloat(later[0].oldSalary) || 0) : (parseFloat(emp.salary) || 0);
+}
+
 // --- EMPLOYEES (Updated with Global Settings) ---
 async function loadEmployees() {
     const res = await fetch(`${API_URL}/employees`);
@@ -2367,6 +2373,9 @@ function editEmployee(id) {
 
     document.getElementById('emp-submit-btn').innerText = 'Update Employee';
     document.getElementById('emp-cancel-btn').style.display = 'inline-block';
+    document.getElementById('emp-increase-box').style.display = '';
+    document.getElementById('emp-increase-amount').value = '';
+    document.getElementById('emp-increase-date').value = '';
     document.getElementById('employee-form').scrollIntoView({ behavior: 'smooth' });
 }
 
@@ -2381,6 +2390,25 @@ function resetEmployeeForm() {
 
     const restrictEl = document.getElementById('emp-restrict-early');
     if (restrictEl) restrictEl.checked = true;
+    document.getElementById('emp-increase-box').style.display = 'none';
+}
+
+async function applySalaryIncrease() {
+    const id = document.getElementById('emp-id').value;
+    const amount = document.getElementById('emp-increase-amount').value;
+    const effectiveFrom = document.getElementById('emp-increase-date').value;
+    if (!id) return alert('Click ✏️ on an employee first.');
+    if (!(parseFloat(amount) > 0) || !effectiveFrom) return alert('Enter the increase amount and the date it starts from.');
+    const res = await fetch(`${API_URL}/employees/${id}/salary-increase`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount, effectiveFrom })
+    });
+    const data = await res.json();
+    if (!res.ok) return alert('Failed: ' + data.error);
+    alert(`Salary increased from ₹${data.oldSalary} to ₹${data.newSalary} from ${effectiveFrom}. Earlier payslips are unchanged.`);
+    resetEmployeeForm();
+    loadEmployees();
 }
 
 function toggleMonthlyFareField() {
@@ -2585,7 +2613,7 @@ async function loadAttendanceTable() {
         filtered.forEach(att => {
             const emp = empMap[String(att.employeeId)];
             const empName = emp ? emp.name : (att.employeeName || 'Unknown') + (emp === undefined ? ' (Deleted)' : '');
-            const defaultSalary = emp ? emp.salary : 0;
+            const defaultSalary = emp ? salaryOn(emp, att.date) : 0;
 
             // FIX: Use T00:00:00 to force local-time parsing (avoids UTC offset shifting the day by 1 in IST)
             const dateObj = new Date(att.date + 'T00:00:00');
@@ -2767,7 +2795,8 @@ function calculatePreview() {
 
     let salary = 0;
     if (empSelect.selectedOptions[0]) {
-        salary = parseFloat(empSelect.selectedOptions[0].dataset.salary) || 0;
+        const selEmp = employeesData.find(e => String(e.id) === String(empSelect.value));
+        salary = selEmp ? salaryOn(selEmp, document.getElementById('att-date').value || new Date().toISOString().split('T')[0]) : 0;
     }
 
     // Use Global Settings
@@ -3548,7 +3577,7 @@ function exportToCSV() {
     // Prepare Attendance Rows
     const attendanceRows = empAtt.map(att => {
         const wh = parseFloat(att.workedHours || att.totalHours || att.worked_hours || att.hours || 0);
-        const salary = parseFloat(emp.salary);
+        const salary = salaryOn(emp, att.date);
         const stdHours = globalSettings.standardHours;
         const slabBase = globalSettings.slabHours;
 
@@ -4219,10 +4248,10 @@ async function sharePayslipWhatsApp() {
     let otPay = 0;
     let totalFare = 0;
 
-    const normalHourlyRate = emp.salary / globalSettings.standardHours;
-    const slabHourlyRate = emp.salary / globalSettings.slabHours;
-
     att.forEach(a => {
+        const daySal = salaryOn(emp, a.date);
+        const normalHourlyRate = daySal / globalSettings.standardHours;
+        const slabHourlyRate = daySal / globalSettings.slabHours;
         const wh = parseFloat(a.workedHours || a.totalHours || a.worked_hours || a.hours || 0);
         totalFare += parseFloat(a.fare || 0);
 
